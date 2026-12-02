@@ -108,6 +108,23 @@ AP_DECLARE(int) ap_parse_request_line(request_rec *r);
 AP_DECLARE(int) ap_check_request_header(request_rec *r);
 
 /**
+ * Validate and, according to the configured HttpFramingPolicy, normalize
+ * the request framing headers (Content-Length and Transfer-Encoding).
+ *
+ * Duplicate Content-Length values (multiple header fields or a
+ * comma-separated list) and a request carrying both Content-Length and
+ * Transfer-Encoding are request-smuggling ambiguities.  In the strict
+ * policy they are rejected with HTTP_BAD_REQUEST and a specific reason
+ * is logged and recorded in r->notes["error-notes"]; the normalize policy
+ * applies the RFC 9112 precedence (Transfer-Encoding/chunked wins and the
+ * Content-Length is removed) and keeps the legacy behaviour.
+ *
+ * @param r The current request
+ * @return HTTP_OK when the framing is usable, otherwise HTTP_BAD_REQUEST
+ */
+AP_DECLARE(int) ap_check_request_framing(request_rec *r);
+
+/**
  * Read the mime-encoded headers.
  * @param r The current request
  */

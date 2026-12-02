@@ -4325,6 +4325,26 @@ static const char *set_http_protocol_options(cmd_parms *cmd, void *dummy,
     return NULL;
 }
 
+static const char *set_http_framing_policy(cmd_parms *cmd, void *dummy,
+                                           const char *arg)
+{
+    core_server_config *conf =
+        ap_get_core_module_config(cmd->server->module_config);
+
+    if (ap_cstr_casecmp(arg, "strict") == 0) {
+        conf->framing_policy = AP_HTTP_FRAMING_POLICY_STRICT;
+    }
+    else if (ap_cstr_casecmp(arg, "normalize") == 0) {
+        conf->framing_policy = AP_HTTP_FRAMING_POLICY_NORMALIZE;
+    }
+    else {
+        return "HttpFramingPolicy accepts 'Strict' (default) or "
+               "'Normalize'";
+    }
+
+    return NULL;
+}
+
 static const char *set_async_filter(cmd_parms *cmd, void *dummy,
                                              const char *arg)
 {
@@ -5011,6 +5031,11 @@ AP_INIT_ITERATE("HttpProtocolOptions", set_http_protocol_options, NULL, RSRC_CON
                 "'Allow0.9' or 'Require1.0' (default); "
                 "'RegisteredMethods' or 'LenientMethods' (default); "
                 "'Unsafe' or 'Strict' (default). Sets HTTP acceptance rules"),
+AP_INIT_TAKE1("HttpFramingPolicy", set_http_framing_policy, NULL, RSRC_CONF,
+              "Policy for conflicting request framing headers: 'Strict' "
+              "(default) rejects ambiguous Content-Length/Transfer-Encoding "
+              "combinations with 400; 'Normalize' applies RFC 9112 "
+              "Transfer-Encoding precedence and keeps the legacy behaviour"),
 AP_INIT_ITERATE("RegisterHttpMethod", set_http_method, NULL, RSRC_CONF,
                 "Registers non-standard HTTP methods"),
 AP_INIT_FLAG("HttpContentLengthHeadZero", set_cl_head_zero, NULL, OR_OPTIONS,

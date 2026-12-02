@@ -1,0 +1,7 @@
+  *) core: Add the HttpFramingPolicy directive for conflicting request
+     framing headers.  The default Strict policy rejects duplicate
+     Content-Length values, a request carrying both Content-Length and
+     Transfer-Encoding, and obfuscated Transfer-Encoding lists with
+     400 Bad Request and a specific reason in the error log (AH10707);
+     HttpFramingPolicy Normalize preserves the RFC 9112
+     Transfer-Encoding precedence (chunked wins, Content-Length removed).

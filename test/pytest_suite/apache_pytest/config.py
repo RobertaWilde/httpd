@@ -120,6 +120,18 @@ LogLevel    debug
 </IfVersion>
 </IfModule>
 
+# The classic t/apache/teclchunk test deliberately sends a chunked request
+# that also carries Content-Length, the RFC 9112 Transfer-Encoding
+# precedence shape.  The server's default HttpFramingPolicy is Strict and
+# rejects that ambiguity; this suite exercises the compatible
+# normalization behaviour instead, so select it explicitly on servers
+# that support the directive.
+<IfModule mod_version.c>
+<IfVersion >= 2.5.1>
+HttpFramingPolicy Normalize
+</IfVersion>
+</IfModule>
+
 <IfModule mod_log_config.c>
     TransferLog @t_logs@/access_log
 </IfModule>

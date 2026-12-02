@@ -1304,6 +1304,324 @@ failed:
 
 }
 
+/*
+ * Request framing conflict handling.
+ *
+ * A request whose body framing is signalled inconsistently by
+ * Content-Length and Transfer-Encoding lets two parsers (for example a
+ * front gateway and this server) disagree about where the request ends,
+ * which is the classic HTTP request smuggling shape.  The helpers below
+ * implement the configurable policy selected by HttpFramingPolicy (and
+ * implicitly by HttpProtocolOptions Strict/Unsafe):
+ *
+ *  - duplicate or malformed Content-Length values are always rejected;
+ *  - in Strict mode (the default) a request carrying both
+ *    Content-Length and Transfer-Encoding, or an obfuscated/ambiguous
+ *    Transfer-Encoding list that does not end in a clean "chunked"
+ *    coding, is rejected with 400 and a specific reason;
+ *  - in Normalize mode the RFC 9112 precedence is applied: the final
+ *    chunked coding wins and the Content-Length is removed, preserving
+ *    the historical behaviour and closing the connection.
+ */
+
+#define AP_FRAMING_REASON_BAD_CL          "invalid-content-length"
+#define AP_FRAMING_REASON_DUP_CL         "duplicate-content-length"
+#define AP_FRAMING_REASON_DUP_CL_SAME    "duplicate-content-length-identical"
+#define AP_FRAMING_REASON_TE_CL          "transfer-encoding-content-length"
+#define AP_FRAMING_REASON_BAD_TE         "ambiguous-transfer-encoding"
+
+static int framing_reject(request_rec *r, const char *reason,
+                          const char *note, const char *context)
+{
+    apr_table_setn(r->notes, "error-notes", note);
+    if (context && *context) {
+        ap_log_rerror(APLOG_MARK, APLOG_INFO, 0, r, APLOGNO(10707)
+                      "request framing conflict (%s): %s [%s]",
+                      reason, note, context);
+    }
+    else {
+        ap_log_rerror(APLOG_MARK, APLOG_INFO, 0, r, APLOGNO(10707)
+                      "request framing conflict (%s): %s", reason, note);
+    }
+    r->connection->keepalive = AP_CONN_CLOSE;
+    return HTTP_BAD_REQUEST;
+}
+
+/*
+ * Strictly validate a Transfer-Encoding value as a comma-separated list
+ * of transfer codings (RFC 9110 section 5.6.1, RFC 9112 section 6.1).
+ * Each coding is a token, optionally followed by OWS and ';' separated
+ * transfer parameters.  The list must be non-empty and its final coding
+ * must be exactly "chunked" (case-insensitive) without parameters.
+ * Returns 1 for a clean chunked-final list, 0 for anything ambiguous.
+ */
+static int framing_te_is_strict_chunked(const char *te)
+{
+    const char *p = te;
+    const char *te_end = te + strlen(te);
+    const char *last_name = NULL;
+    const char *last_name_end = NULL;
+    int last_had_params = 0;
+    int elements = 0;
+
+    /* Reject an empty value, leading/trailing OWS-only input and a
+     * trailing comma (an empty final coding list element). */
+    while (te_end > te && (te_end[-1] == ' ' || te_end[-1] == '\t')) {
+        --te_end;
+    }
+    if (te_end == te || te_end[-1] == ',') {
+        return 0;
+    }
+
+    while (*p != '\0') {
+        const char *elem;
+        const char *elem_end;
+        const char *name_end;
+        const char *q;
+        int expect_param = 0;
+
+        while (*p == ' ' || *p == '\t') {
+            ++p;
+        }
+        if (*p == '\0') {
+            break;
+        }
+        elem = p;
+        while (*p != '\0' && *p != ',') {
+            ++p;
+        }
+        elem_end = p;
+        while (elem_end > elem &&
+               (elem_end[-1] == ' ' || elem_end[-1] == '\t')) {
+            --elem_end;
+        }
+
+        /* The coding name must be a non-empty HTTP token. */
+        name_end = ap_scan_http_token(elem);
+        if (name_end == elem || name_end > elem_end) {
+            return 0;
+        }
+
+        /* Validate the optional ";parameter" tail of this element. */
+        q = name_end;
+        while (q < elem_end) {
+            const char *token_end;
+
+            if (*q == ' ' || *q == '\t') {
+                ++q;
+                continue;
+            }
+            if (*q == ';') {
+                if (expect_param) {
+                    return 0;
+                }
+                expect_param = 1;
+                ++q;
+                continue;
+            }
+            if (!expect_param) {
+                /* Stray characters between the coding and a parameter. */
+                return 0;
+            }
+            token_end = ap_scan_http_token(q);
+            if (token_end == q || token_end > elem_end) {
+                return 0;
+            }
+            q = token_end;
+            while (q < elem_end && (*q == ' ' || *q == '\t')) {
+                ++q;
+            }
+            if (q >= elem_end || *q != '=') {
+                return 0;
+            }
+            ++q;
+            while (q < elem_end && (*q == ' ' || *q == '\t')) {
+                ++q;
+            }
+            if (q < elem_end && *q == '"') {
+                /* Quoted-string parameter value. */
+                ++q;
+                while (q < elem_end && *q != '"') {
+                    if ((unsigned char)*q < 0x20 && *q != '\t') {
+                        return 0;
+                    }
+                    ++q;
+                }
+                if (q >= elem_end) {
+                    return 0; /* Unterminated quoted string. */
+                }
+                ++q; /* Skip the closing quote. */
+            }
+            else {
+                token_end = ap_scan_http_token(q);
+                if (token_end == q || token_end > elem_end) {
+                    return 0;
+                }
+                q = token_end;
+            }
+            expect_param = 0;
+        }
+        if (expect_param) {
+            return 0; /* Trailing ';' without a parameter. */
+        }
+
+        last_name = elem;
+        last_name_end = name_end;
+        last_had_params = (name_end < elem_end);
+        ++elements;
+
+        if (*p == ',') {
+            ++p;
+        }
+    }
+
+    if (elements == 0 || last_name == NULL || last_had_params) {
+        return 0;
+    }
+    if (last_name_end - last_name != 7
+        || ap_cstr_casecmpn(last_name, "chunked", 7) != 0) {
+        return 0;
+    }
+    return 1;
+}
+
+AP_DECLARE(int) ap_check_request_framing(request_rec *r)
+{
+    core_server_config *conf =
+        ap_get_core_module_config(r->server->module_config);
+    int policy = conf->framing_policy;
+    const char *cl = apr_table_get(r->headers_in, "Content-Length");
+    const char *te = apr_table_get(r->headers_in, "Transfer-Encoding");
+
+    if (policy == AP_HTTP_FRAMING_POLICY_UNSET) {
+        /* HttpProtocolOptions Unsafe keeps the legacy lenient framing
+         * handling; the default (Strict conformance) rejects conflicts. */
+        policy = (conf->http_conformance == AP_HTTP_CONFORMANCE_UNSAFE)
+                 ? AP_HTTP_FRAMING_POLICY_NORMALIZE
+                 : AP_HTTP_FRAMING_POLICY_STRICT;
+    }
+
+    /*
+     * Validate Content-Length.  Duplicate header fields have already been
+     * merged into a ", "-separated value by apr_table_compress(), so a
+     * repeated Content-Length field and a single comma list take the same
+     * shape here.  Any multiplicity or malformed value is a conflict that
+     * no policy considers safe to silently pick one value from.
+     */
+    if (cl != NULL) {
+        char *clcopy = apr_pstrdup(r->pool, cl);
+        char *elem = clcopy;
+        int count = 0;
+        apr_off_t first_value = 0;
+        int identical = 1;
+
+        if (*cl == '\0') {
+            return framing_reject(r, AP_FRAMING_REASON_BAD_CL,
+                "The Content-Length header value is empty or malformed.",
+                "Content-Length: \"\"");
+        }
+
+        while (*elem != '\0') {
+            char *comma = strchr(elem, ',');
+            char *end;
+            apr_off_t value;
+
+            if (comma != NULL) {
+                *comma = '\0';
+                end = comma;
+            }
+            else {
+                end = elem + strlen(elem);
+            }
+            while (*elem == ' ' || *elem == '\t') {
+                ++elem;
+            }
+            while (end > elem &&
+                   (end[-1] == ' ' || end[-1] == '\t')) {
+                --end;
+                *end = '\0';
+            }
+
+            if (!ap_parse_strict_length(&value, elem)) {
+                return framing_reject(r, AP_FRAMING_REASON_BAD_CL,
+                    "The Content-Length header value is malformed or "
+                    "contains more than one length.",
+                    apr_pstrcat(r->pool, "Content-Length: \"", cl,
+                                "\"", NULL));
+            }
+            if (count == 0) {
+                first_value = value;
+            }
+            else if (value != first_value) {
+                identical = 0;
+            }
+            ++count;
+
+            if (comma == NULL) {
+                break;
+            }
+            elem = comma + 1;
+        }
+
+        if (count > 1) {
+            return framing_reject(r,
+                identical ? AP_FRAMING_REASON_DUP_CL_SAME
+                          : AP_FRAMING_REASON_DUP_CL,
+                "Multiple Content-Length values were received; the request "
+                "framing is ambiguous and the request is rejected.",
+                apr_pstrcat(r->pool, "Content-Length: \"", cl, "\"", NULL));
+        }
+    }
+
+    if (te != NULL) {
+        if (policy == AP_HTTP_FRAMING_POLICY_STRICT) {
+            if (cl != NULL) {
+                return framing_reject(r, AP_FRAMING_REASON_TE_CL,
+                    "Both Transfer-Encoding and Content-Length headers "
+                    "were received; the request framing is ambiguous and "
+                    "the strict framing policy rejects the request "
+                    "(RFC 9112).",
+                    apr_pstrcat(r->pool, "Transfer-Encoding: \"", te,
+                                "\", Content-Length: \"", cl, "\"", NULL));
+            }
+            if (!framing_te_is_strict_chunked(te)) {
+                return framing_reject(r, AP_FRAMING_REASON_BAD_TE,
+                    "The Transfer-Encoding header is malformed, obfuscated, "
+                    "or does not end with the chunked coding; the request "
+                    "framing cannot be determined unambiguously.",
+                    apr_pstrcat(r->pool, "Transfer-Encoding: \"", te,
+                                "\"", NULL));
+            }
+            /* Normalize a clean but non-canonical spelling (e.g. Chunked). */
+            if (ap_cstr_casecmp(te, "chunked") != 0) {
+                apr_table_setn(r->headers_in, "Transfer-Encoding",
+                               "chunked");
+            }
+        }
+        else {
+            /*
+             * Compatibility policy: apply the RFC 9112 precedence, with the
+             * final chunked coding determining the body framing, remove the
+             * redundant Content-Length and do not reuse the connection.
+             * This is the historical httpd behaviour for this header shape.
+             */
+            if (cl != NULL) {
+                apr_table_unset(r->headers_in, "Content-Length");
+                r->connection->keepalive = AP_CONN_CLOSE;
+                ap_log_rerror(APLOG_MARK, APLOG_INFO, 0, r,
+                              APLOGNO(10707)
+                              "HttpFramingPolicy Normalize: "
+                              "Transfer-Encoding overrides Content-Length "
+                              "per RFC 9112; removed Content-Length and "
+                              "closing connection (TE: \"%s\", CL: \"%s\")",
+                              te, cl);
+            }
+        }
+    }
+
+    return HTTP_OK;
+}
+
 AP_DECLARE(request_rec *) ap_read_request(conn_rec *conn)
 {
     int access_status;
@@ -1442,17 +1760,10 @@ AP_DECLARE(request_rec *) ap_read_request(conn_rec *conn)
     apply_server_config(r);
 
     if (!r->assbackwards) {
-        const char *clen = apr_table_get(r->headers_in, "Content-Length");
-        if (clen) {
-            apr_off_t cl;
-
-            if (!ap_parse_strict_length(&cl, clen)) {
-                ap_log_rerror(APLOG_MARK, APLOG_DEBUG, 0, r, APLOGNO(10242)
-                              "client sent invalid Content-Length "
-                              "(%s): %s", clen, r->uri);
-                access_status = HTTP_BAD_REQUEST;
-                goto die_unusable_input;
-            }
+        int framing_status = ap_check_request_framing(r);
+        if (framing_status != HTTP_OK) {
+            access_status = framing_status;
+            goto die_unusable_input;
         }
     }
 

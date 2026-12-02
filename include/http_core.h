@@ -762,6 +762,17 @@ typedef struct {
 #define AP_HTTP_EXPECT_STRICT_DISABLE  2
     int http_expect_strict;
 
+/*
+ * Policy for requests carrying conflicting framing headers
+ * (Content-Length and Transfer-Encoding, or multiple Content-Length
+ * values).  UNSET resolves to STRICT unless HttpProtocolOptions Unsafe
+ * selects the legacy lenient parsing behaviour.
+ */
+#define AP_HTTP_FRAMING_POLICY_UNSET      0
+#define AP_HTTP_FRAMING_POLICY_STRICT     1
+#define AP_HTTP_FRAMING_POLICY_NORMALIZE  2
+    char framing_policy;
+
     apr_array_header_t *protocols;
     int protocols_honor_order;
     int async_filter;

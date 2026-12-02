@@ -1463,6 +1463,96 @@ EnableSendfile On
     can help identify such faulty requests along with their origin.
     Users should pay particular attention to the 400 responses in the access
     log for invalid requests which were unexpectedly rejected.</p>
+    <p>Conflicting request framing headers (duplicate
+    <code>Content-Length</code>, both <code>Content-Length</code> and
+    <code>Transfer-Encoding</code>, or obfuscated transfer codings) are
+    governed by the
+    <directive module="core">HttpFramingPolicy</directive> directive; with
+    this directive unset, <code>Strict</code> conformance selects its strict
+    rejection policy and <code>Unsafe</code> selects its compatibility
+    normalization.</p>
+</usage>
+</directivesynopsis>
+
+<directivesynopsis>
+<name>HttpFramingPolicy</name>
+<description>Policy for conflicting request framing headers</description>
+<syntax>HttpFramingPolicy Strict|Normalize</syntax>
+<default>HttpFramingPolicy Strict</default>
+<contextlist><context>server config</context>
+<context>virtual host</context></contextlist>
+<compatibility>Available in version 2.5.1 and later.</compatibility>
+
+<usage>
+    <p>A request body is framed either by a single
+    <code>Content-Length</code> value or by a
+    <code>Transfer-Encoding: chunked</code> coding.  When a request carries
+    conflicting framing signals &mdash; more than one
+    <code>Content-Length</code> field or value, both
+    <code>Content-Length</code> and <code>Transfer-Encoding</code>, or an
+    obfuscated/ambiguous <code>Transfer-Encoding</code> list &mdash; two
+    parsers such as a front gateway and this server can disagree about where
+    the request ends.  Such messages are the standard HTTP request smuggling
+    shape.</p>
+
+    <dl>
+    <dt>Strict (default)</dt>
+    <dd>
+      <p>Ambiguous framing is rejected with a
+      <code>400 Bad Request</code> response and the connection is closed.
+      This covers duplicate or malformed <code>Content-Length</code> values
+      (including comma-separated lists and repeated header fields), a request
+      carrying both <code>Content-Length</code> and
+      <code>Transfer-Encoding</code>, and <code>Transfer-Encoding</code> values
+      that are malformed, contain empty coding elements, or do not end in a
+      clean <code>chunked</code> coding.  A specific reason is written to the
+      error log with message id <code>AH10707</code> and, for the default error
+      response, included in the response notes.</p>
+      <p>Unambiguous messages are unaffected: a single
+      <code>Content-Length</code>, a plain <code>Transfer-Encoding:
+      chunked</code> (including a different letter case, which is normalized to
+      <code>chunked</code>), and clean coding lists ending in
+      <code>chunked</code> are parsed as before.</p>
+    </dd>
+    <dt>Normalize</dt>
+    <dd>
+      <p>The RFC 9112 precedence is applied instead of rejecting the
+      <code>Content-Length</code>/<code>Transfer-Encoding</code>
+      combination: when the final transfer coding is <code>chunked</code>, the
+      <code>Content-Length</code> is removed and the body is framed with
+      chunked encoding, and the connection is closed after the request.  This
+      preserves the historical httpd behaviour for the rare clients that send
+      both headers.  Duplicate or malformed <code>Content-Length</code> values
+      are still rejected, since no single length can be chosen safely.</p>
+    </dd>
+    </dl>
+
+    <p>When the directive is not set explicitly, its default follows the HTTP
+    conformance mode selected by
+    <directive module="core">HttpProtocolOptions</directive>: the default
+    <code>Strict</code> conformance uses the strict framing policy, while
+    <code>HttpProtocolOptions Unsafe</code> selects <code>Normalize</code>.</p>
+
+    <p>Like the parsing rules of
+    <directive module="core">HttpProtocolOptions</directive>, the check runs
+    before the Host-based virtual host is selected, so the directive should be
+    configured in the global server or the default (first matching) virtual
+    host for the IP/port interface.</p>
+
+    <example>
+        <title>Requests rejected by the default Strict policy</title>
+        # Two Content-Length fields with different values<br />
+        POST / HTTP/1.1<br />
+        Content-Length: 4<br />
+        Content-Length: 5<br /><br />
+        # Both length signals at once<br />
+        POST / HTTP/1.1<br />
+        Content-Length: 6<br />
+        Transfer-Encoding: chunked<br /><br />
+        # Obfuscated transfer coding list<br />
+        POST / HTTP/1.1<br />
+        Transfer-Encoding: ,chunked
+    </example>
 </usage>
 </directivesynopsis>
 
