@@ -1,0 +1,18 @@
+{
+  "uid": "65609",
+  "harness": "Codex CLI",
+  "snapshotUrl": "https://github.com/RobertaWilde/httpd/commit/4e5e01b49956e98bc403490db757a56e5953029b",
+  "harnessVersion": "codex-cli 0.167.2",
+  "operatingSystem": "Ubuntu 26.04.1 LTS",
+  "operatingSystemCell": [
+    "MacOS/Linux"
+  ],
+  "outputDirectory": "/home/dev/feedback/uid65609",
+  "wslDistro": "Ubuntu-26.04",
+  "B": {
+    "success": false,
+    "side": "B",
+    "error": "推送 65609-B 连续 2 次失败：fatal: unable to access 'https://github.com/RobertaWilde/httpd.git/': GnuTLS, handshake failed: The TLS connection was non-properly terminated.",
+    "attempts": 6
+  }
+}
