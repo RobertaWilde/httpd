@@ -1,0 +1,3 @@
+  *) mod_proxy_wstunnel: Add ProxyWebsocketAuthContext and
+     ProxyWebsocketAuthRecheck to carry the authenticated user and permissions
+     through a WebSocket upgrade and reject anonymous, expired, or revoked upgrades.

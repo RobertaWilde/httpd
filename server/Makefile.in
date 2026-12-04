@@ -15,6 +15,8 @@ LTLIBRARY_SOURCES = \
 	util_filter.c util_pcre.c util_regex.c $(EXPORTS_DOT_C) \
 	scoreboard.c error_bucket.c protocol.c core.c request.c ssl.c provider.c \
 	eoc_bucket.c eor_bucket.c headers_bucket.c core_filters.c \
+	ws_auth_context.c \
+	ws_auth_upgrade.c \
 	util_expr_parse.c util_expr_scan.c util_expr_eval.c
 
 LTLIBRARY_DEPENDENCIES = test_char.h

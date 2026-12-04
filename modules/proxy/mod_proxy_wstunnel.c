@@ -17,12 +17,18 @@
 #include "mod_proxy.h"
 #include "http_config.h"
 #include "ap_mpm.h"
+#include "ws_auth_context.h"
+#include "ws_auth_upgrade.h"
 
 module AP_MODULE_DECLARE_DATA proxy_wstunnel_module;
 
 typedef struct {
     unsigned int fallback_to_proxy_http     :1,
                  fallback_to_proxy_http_set :1;
+    unsigned int auth_context               :1,
+                 auth_context_set           :1;
+    unsigned int auth_recheck               :1,
+                 auth_recheck_set           :1;
     int mpm_can_poll;
     apr_time_t idle_timeout;
     apr_time_t async_delay;
@@ -34,6 +40,7 @@ typedef struct ws_baton_t {
     proxy_tunnel_rec *tunnel;
     apr_pool_t *async_pool;
     const char *scheme;
+    ap_ws_auth_handoff_t *auth;
 } ws_baton_t;
 
 static int can_fallback_to_proxy_http;
@@ -251,7 +258,8 @@ static int proxy_wstunnel_request(apr_pool_t *p, request_rec *r,
                                 proxy_server_conf *conf,
                                 apr_uri_t *uri,
                                 char *url, char *server_portstr, char *scheme,
-                                const char *upgrade)
+                                const char *upgrade,
+                                ap_ws_auth_handoff_t *auth_handoff)
 {
     apr_status_t rv;
     conn_rec *c = r->connection;
@@ -302,6 +310,7 @@ static int proxy_wstunnel_request(apr_pool_t *p, request_rec *r,
     baton->backend = conn;
     baton->tunnel = tunnel;
     baton->scheme = scheme;
+    baton->auth = auth_handoff;
 
     if (!dconf->mpm_can_poll) {
         tunnel->timeout = dconf->idle_timeout;
@@ -370,6 +379,8 @@ static int proxy_wstunnel_handler(request_rec *r, proxy_worker *worker,
     char *locurl = url;
     apr_uri_t *uri;
     int is_ssl = 0;
+    int is_websocket;
+    ap_ws_auth_handoff_t *auth_handoff = NULL;
 
     if (can_fallback_to_proxy_http && dconf->fallback_to_proxy_http) {
         ap_log_rerror(APLOG_MARK, APLOG_TRACE5, 0, r, "handler fallback");
@@ -402,6 +413,16 @@ static int proxy_wstunnel_handler(request_rec *r, proxy_worker *worker,
         apr_table_setn(r->err_headers_out, "Connection", "Upgrade");
         apr_table_setn(r->err_headers_out, "Upgrade", worker_upgrade);
         return HTTP_UPGRADE_REQUIRED;
+    }
+
+    is_websocket = ap_find_token(p, upgrade, "websocket");
+    if (is_websocket) {
+        status = ap_ws_auth_upgrade_check(r, dconf->auth_context,
+                                          dconf->auth_recheck,
+                                          &auth_handoff);
+        if (status != OK) {
+            return status;
+        }
     }
 
     uri = apr_palloc(p, sizeof(*uri));
@@ -441,7 +462,8 @@ static int proxy_wstunnel_handler(request_rec *r, proxy_worker *worker,
 
     /* Step Four: Process the Request */
     status = proxy_wstunnel_request(p, r, backend, worker, conf, uri, locurl,
-                                  server_portstr, scheme, upgrade);
+                                  server_portstr, scheme, upgrade,
+                                  auth_handoff);
 
 cleanup:
     /* Do not close the socket */
@@ -460,6 +482,8 @@ static void *create_proxyws_dir_config(apr_pool_t *p, char *dummy)
         (proxyws_dir_conf *) apr_pcalloc(p, sizeof(proxyws_dir_conf));
 
     new->fallback_to_proxy_http = 1;
+    new->auth_context = 1;
+    new->auth_recheck = 1;
     new->idle_timeout = -1; /* no timeout */
 
     ap_mpm_query(AP_MPMQ_CAN_POLL, &new->mpm_can_poll);
@@ -477,6 +501,14 @@ static void *merge_proxyws_dir_config(apr_pool_t *p, void *vbase, void *vadd)
                                   : base->fallback_to_proxy_http;
     new->fallback_to_proxy_http_set = (add->fallback_to_proxy_http_set
                                        || base->fallback_to_proxy_http_set);
+    new->auth_context = (add->auth_context_set)
+                        ? add->auth_context : base->auth_context;
+    new->auth_context_set = (add->auth_context_set
+                            || base->auth_context_set);
+    new->auth_recheck = (add->auth_recheck_set)
+                        ? add->auth_recheck : base->auth_recheck;
+    new->auth_recheck_set = (add->auth_recheck_set
+                            || base->auth_recheck_set);
     new->mpm_can_poll = add->mpm_can_poll;
     new->idle_timeout = add->idle_timeout;
     new->async_delay = add->async_delay;
@@ -508,6 +540,22 @@ static const char * proxyws_fallback_to_proxy_http(cmd_parms *cmd, void *conf, i
     return NULL;
 }
 
+static const char * proxyws_set_auth_context(cmd_parms *cmd, void *conf, int arg)
+{
+    proxyws_dir_conf *dconf = conf;
+    dconf->auth_context = !!arg;
+    dconf->auth_context_set = 1;
+    return NULL;
+}
+
+static const char * proxyws_set_auth_recheck(cmd_parms *cmd, void *conf, int arg)
+{
+    proxyws_dir_conf *dconf = conf;
+    dconf->auth_recheck = !!arg;
+    dconf->auth_recheck_set = 1;
+    return NULL;
+}
+
 static int proxy_wstunnel_post_config(apr_pool_t *pconf, apr_pool_t *plog,
                                       apr_pool_t *ptemp, server_rec *s)
 {
@@ -523,6 +571,16 @@ static const command_rec ws_proxy_cmds[] =
                  proxyws_fallback_to_proxy_http, NULL, RSRC_CONF|ACCESS_CONF,
                  "whether to let mod_proxy_http handle the upgrade and tunneling, "
                  "On by default"),
+
+    AP_INIT_FLAG("ProxyWebsocketAuthContext",
+                 proxyws_set_auth_context, NULL, RSRC_CONF|ACCESS_CONF,
+                 "explicitly inherit and require the authenticated subject "
+                 "and permission set for WebSocket upgrades, On by default"),
+
+    AP_INIT_FLAG("ProxyWebsocketAuthRecheck",
+                 proxyws_set_auth_recheck, NULL, RSRC_CONF|ACCESS_CONF,
+                 "revalidate the inherited authentication context at the "
+                 "WebSocket upgrade point, On by default"),
 
     AP_INIT_TAKE1("ProxyWebsocketIdleTimeout", proxyws_set_idle, NULL,
                   RSRC_CONF|ACCESS_CONF,

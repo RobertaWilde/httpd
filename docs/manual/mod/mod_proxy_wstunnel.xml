@@ -104,6 +104,72 @@ WebSocket always happens.
 </directivesynopsis>
 
 <directivesynopsis>
+<name>ProxyWebsocketAuthContext</name>
+<description>Require and explicitly propagate the authenticated subject and permission set for a WebSocket upgrade</description>
+<syntax>ProxyWebsocketAuthContext On|Off</syntax>
+<default>ProxyWebsocketAuthContext On</default>
+<contextlist><context>server config</context>
+<context>virtual host</context>
+<context>directory</context>
+<context>.htaccess</context>
+</contextlist>
+<compatibility>Available in version 2.5.1 and later</compatibility>
+
+<usage>
+    <p>When a request carries <code>Upgrade: websocket</code>, this module
+    captures the authenticated user, authentication mechanism, realm, and the
+    authorization requirements that allowed the request before the protocol
+    upgrade.  That explicit context is passed to the tunnel and checked again
+    at the upgrade point.  If no authenticated subject is available, the
+    upgrade is rejected with <code>401 Unauthorized</code>; a subject or
+    permission change during revalidation is rejected with
+    <code>403 Forbidden</code>.  Requests that do not select the WebSocket
+    protocol are unaffected.</p>
+    <p>The check uses the normal authentication and authorization phases and
+    remains compatible with existing authentication and authorization
+    modules.  An authentication provider or authorization module may also
+    register the optional <code>ap_ws_auth_revalidate</code> function to
+    supply a fresh permission set or enforce lifetime and revocation state.</p>
+    <highlight language="config">
+&lt;Location "/ws"&gt;
+    AuthType Basic
+    AuthName "WebSocket"
+    AuthUserFile "/usr/local/apache2/conf/.ws-htpasswd"
+    Require user alice
+    ProxyWebsocketAuthContext On
+    ProxyPass ws://backend.example.com:9080/ws
+&lt;/Location&gt;
+    </highlight>
+    <p>Set this directive to <code>Off</code> to restore the previous behavior
+    where the upgrade tunnel does not maintain an explicit authentication
+    context.</p>
+</usage>
+</directivesynopsis>
+
+<directivesynopsis>
+<name>ProxyWebsocketAuthRecheck</name>
+<description>Revalidate the inherited WebSocket authentication context at the upgrade point</description>
+<syntax>ProxyWebsocketAuthRecheck On|Off</syntax>
+<default>ProxyWebsocketAuthRecheck On</default>
+<contextlist><context>server config</context>
+<context>virtual host</context>
+<context>directory</context>
+<context>.htaccess</context>
+</contextlist>
+<compatibility>Available in version 2.5.1 and later</compatibility>
+
+<usage>
+    <p>With the default <code>On</code>, the authentication and authorization
+    chain is evaluated again when the WebSocket upgrade is about to start, and
+    the fresh subject and permission set are compared with the pre-upgrade
+    snapshot.  This catches expired credentials and permissions revoked after
+    the initial request phase.  When set to <code>Off</code>, the captured
+    context is still copied into the tunnel handoff, but no second validation
+    is performed.</p>
+</usage>
+</directivesynopsis>
+
+<directivesynopsis>
 <name>ProxyWebsocketAsync</name>
 <description>Instructs this module to try to create an asynchronous tunnel</description>
 <syntax>ProxyWebsocketAsync ON|OFF</syntax>

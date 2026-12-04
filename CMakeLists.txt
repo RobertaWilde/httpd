@@ -845,6 +845,8 @@ SET(LIBHTTPD_SOURCES
   server/util_time.c
   server/util_xml.c
   server/vhost.c
+  server/ws_auth_context.c
+  server/ws_auth_upgrade.c
 )
 
 CONFIGURE_FILE(os/win32/win32_config_layout.h

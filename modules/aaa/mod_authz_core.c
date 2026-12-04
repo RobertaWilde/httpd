@@ -935,6 +935,45 @@ static int authz_some_auth_required(request_rec *r)
     return 0;
 }
 
+static void authz_collect_requirements(authz_section_conf *section,
+                                       apr_array_header_t *requirements)
+{
+    if (section == NULL) {
+        return;
+    }
+
+    if (section->provider != NULL) {
+        const char *command;
+        const char **entry;
+
+        command = format_authz_command(requirements->pool, section);
+        entry = (const char **) apr_array_push(requirements);
+        *entry = command;
+    }
+    else {
+        authz_section_conf *child = section->first;
+
+        while (child != NULL) {
+            authz_collect_requirements(child, requirements);
+            child = child->next;
+        }
+    }
+}
+
+static apr_array_header_t *authz_requirement_list(request_rec *r,
+                                                  apr_pool_t *p)
+{
+    authz_core_dir_conf *conf;
+    apr_array_header_t *requirements;
+
+    requirements = apr_array_make(p, 8, sizeof(const char *));
+    conf = ap_get_module_config(r->per_dir_config, &authz_core_module);
+    if (conf != NULL && conf->section != NULL) {
+        authz_collect_requirements(conf->section, requirements);
+    }
+    return requirements;
+}
+
 /*
  * env authz provider
  */
@@ -1138,6 +1177,7 @@ static const authz_provider authz_expr_provider =
 static void register_hooks(apr_pool_t *p)
 {
     APR_REGISTER_OPTIONAL_FN(authz_some_auth_required);
+    APR_REGISTER_OPTIONAL_FN(authz_requirement_list);
 
     ap_hook_pre_config(authz_core_pre_config, NULL, NULL, APR_HOOK_MIDDLE);
     ap_hook_check_config(authz_core_check_config, NULL, NULL, APR_HOOK_MIDDLE);

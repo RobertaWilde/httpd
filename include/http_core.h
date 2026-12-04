@@ -1044,6 +1044,8 @@ APR_DECLARE_OPTIONAL_FN(const char *, ap_ident_lookup,
  */
 
 APR_DECLARE_OPTIONAL_FN(int, authz_some_auth_required, (request_rec *r));
+APR_DECLARE_OPTIONAL_FN(apr_array_header_t *, authz_requirement_list,
+                        (request_rec *r, apr_pool_t *p));
 APR_DECLARE_OPTIONAL_FN(const char *, authn_ap_auth_type, (request_rec *r));
 APR_DECLARE_OPTIONAL_FN(const char *, authn_ap_auth_name, (request_rec *r));
 
