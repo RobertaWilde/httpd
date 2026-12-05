@@ -117,6 +117,17 @@ AP_CORE_DECLARE(void) ap_random_parent_after_fork(void);
  */
 AP_CORE_DECLARE(int) ap_h1_set_keepalive(request_rec *r, ap_bucket_response *resp);
 
+/**
+ * Validate every response header field of the request (name/value
+ * character whitelist, obs-fold normalization and response field size
+ * limit), logging and rejecting the request when a field is invalid.
+ * This is the single decision point invoked before response headers
+ * are written to the client.
+ * @param r The current request.
+ * @return 1 if every field is valid, 0 otherwise.
+ */
+AP_CORE_DECLARE(int) ap_check_response_headers(request_rec *r);
+
 #ifdef __cplusplus
 }
 #endif

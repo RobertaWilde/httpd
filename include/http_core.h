@@ -735,6 +735,11 @@ typedef struct {
 #define AP_MERGE_TRAILERS_DISABLE  2
     int merge_trailers;
 
+    /* Maximum size in bytes of a single response header field value,
+     * 0 disables the limit.
+     */
+    int limit_resp_fieldsize;
+
     apr_array_header_t *conn_log_level;
 
 #define AP_HTTP09_UNSET   0

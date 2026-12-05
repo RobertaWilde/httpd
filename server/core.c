@@ -608,6 +608,11 @@ static void *merge_core_server_configs(apr_pool_t *p, void *basev, void *virtv)
                            ? virt->merge_trailers
                            : base->merge_trailers;
 
+    if (virt->limit_resp_fieldsize)
+        conf->limit_resp_fieldsize = virt->limit_resp_fieldsize;
+    else if (!conf->limit_resp_fieldsize)
+        conf->limit_resp_fieldsize = DEFAULT_LIMIT_RESPONSE_FIELDSIZE;
+
     conf->protocols = ((virt->protocols->nelts > 0) ?
                        virt->protocols : base->protocols);
     conf->protocols_honor_order = ((virt->protocols_honor_order < 0) ?
@@ -3875,6 +3880,29 @@ static const char *set_limit_req_fieldsize(cmd_parms *cmd, void *dummy,
     return NULL;
 }
 
+static const char *set_limit_resp_fieldsize(cmd_parms *cmd, void *dummy,
+                                            const char *arg)
+{
+    const char *err = ap_check_cmd_context(cmd, NOT_IN_DIR_CONTEXT);
+    core_server_config *conf =
+        ap_get_core_module_config(cmd->server->module_config);
+    int lim;
+
+    if (err != NULL) {
+        return err;
+    }
+
+    lim = atoi(arg);
+    if (lim < 0) {
+        return apr_pstrcat(cmd->temp_pool, "LimitResponseFieldSize \"", arg,
+                          "\" must be a non-negative integer",
+                          NULL);
+    }
+
+    conf->limit_resp_fieldsize = lim;
+    return NULL;
+}
+
 static const char *set_limit_req_fields(cmd_parms *cmd, void *dummy,
                                         const char *arg)
 {
@@ -4892,6 +4920,10 @@ AP_INIT_TAKE1("LimitRequestLine", set_limit_req_line, NULL, RSRC_CONF,
 AP_INIT_TAKE1("LimitRequestFieldsize", set_limit_req_fieldsize, NULL,
   RSRC_CONF,
   "Limit on maximum size of an HTTP request header field"),
+AP_INIT_TAKE1("LimitResponseFieldSize", set_limit_resp_fieldsize, NULL,
+  RSRC_CONF,
+  "Limit (0 = unlimited) on maximum size of an HTTP response header "
+  "field value"),
 AP_INIT_TAKE1("LimitRequestFields", set_limit_req_fields, NULL, RSRC_CONF,
   "Limit (0 = unlimited) on max number of header fields in a request message"),
 AP_INIT_TAKE1("LimitRequestBody", set_limit_req_body,

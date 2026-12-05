@@ -1,0 +1,4 @@
+  *) core: Reject response header fields with illegal characters,
+     including a bare CR or LF that could split the response, normalize
+     obs-fold line breaks, and add the LimitResponseFieldSize directive.
+     [Apache HTTP Server Contributors]

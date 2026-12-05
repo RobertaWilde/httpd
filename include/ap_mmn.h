@@ -747,6 +747,11 @@
  * 20211221.36 (2.5.1-dev) Add ungrowable to struct proxy_balancer
  * 20211221.37 (2.5.1-dev) Add the optional function ap_authn_cache_store_env()
  *                         to mod_auth.h
+ * 20211221.38 (2.5.1-dev) Add ap_header_validate_name(),
+ *                         ap_header_validate_value() and
+ *                         ap_header_validate_field() to ap_header_validate.h,
+ *                         ap_check_response_headers() to mod_core.h, and the
+ *                         limit_resp_fieldsize member of core_server_config.
  */
 
 #define MODULE_MAGIC_COOKIE 0x41503235UL /* "AP25" */
@@ -754,7 +759,7 @@
 #ifndef MODULE_MAGIC_NUMBER_MAJOR
 #define MODULE_MAGIC_NUMBER_MAJOR 20211221
 #endif
-#define MODULE_MAGIC_NUMBER_MINOR 37             /* 0...n */
+#define MODULE_MAGIC_NUMBER_MINOR 38             /* 0...n */
 
 /**
  * Determine if the server's current MODULE_MAGIC_NUMBER is at least a

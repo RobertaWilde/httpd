@@ -42,6 +42,7 @@
 #include "http_log.h"           /* For errors detected in basic auth common
                                  * support code... */
 #include "apr_date.h"           /* For apr_date_parse_http and APR_DATE_BAD */
+#include "ap_header_validate.h"
 #include "util_charset.h"
 #include "util_ebcdic.h"
 #include "util_time.h"
@@ -730,64 +731,62 @@ apr_status_t ap_h1_body_in_filter(ap_filter_t *f, apr_bucket_brigade *b,
 struct check_header_ctx {
     request_rec *r;
     int strict;
+    apr_size_t max_field_size;
 };
 
 /* check a single header, to be used with apr_table_do() */
 static int check_header(struct check_header_ctx *ctx,
                         const char *name, const char **val)
 {
-    const char *pos, *end;
-    char *dst = NULL;
+    const char *newval = NULL;
+    apr_size_t offset = 0;
+    ap_header_validity_e verdict;
 
-    if (name[0] == '\0') {
-        ap_log_rerror(APLOG_MARK, APLOG_ERR, 0, ctx->r, APLOGNO(02428)
-                      "Empty response header name, aborting request");
+    /* Single name/value/legality decision point, run before the header
+     * is ever written to the network.
+     */
+    verdict = ap_header_validate_field(ctx->r->pool, name, *val,
+                                       ctx->strict, AP_HDR_NO_LIMIT,
+                                       ctx->max_field_size,
+                                       &newval, &offset);
+
+    switch (verdict) {
+    case AP_HDR_VALID:
+        return 1;
+
+    case AP_HDR_NORMALIZED:
+        /* obs-fold line breaks normalized to single spaces */
+        *val = newval;
+        return 1;
+
+    case AP_HDR_INVALID_NAME:
+        if (name[0] == '\0') {
+            ap_log_rerror(APLOG_MARK, APLOG_ERR, 0, ctx->r, APLOGNO(02428)
+                          "Empty response header name, aborting request");
+        }
+        else {
+            ap_log_rerror(APLOG_MARK, APLOG_ERR, 0, ctx->r, APLOGNO(02429)
+                          "Response header name '%s' contains invalid "
+                          "characters, aborting request",
+                          name);
+        }
+        return 0;
+
+    case AP_HDR_TOO_LONG:
+        ap_log_rerror(APLOG_MARK, APLOG_ERR, 0, ctx->r, APLOGNO(10712)
+                      "Response header '%s' value exceeds "
+                      "LimitResponseFieldSize (%lu bytes), aborting request",
+                      name, (unsigned long)ctx->max_field_size);
+        return 0;
+
+    case AP_HDR_INVALID_VALUE:
+    default:
+        ap_log_rerror(APLOG_MARK, APLOG_ERR, 0, ctx->r, APLOGNO(02430)
+                      "Response header '%s' value contains invalid "
+                      "characters at offset %lu, aborting request",
+                      name, (unsigned long)offset);
         return 0;
     }
-
-    if (ctx->strict) { 
-        end = ap_scan_http_token(name);
-    }
-    else {
-        end = ap_scan_vchar_obstext(name);
-    }
-    if (*end) {
-        ap_log_rerror(APLOG_MARK, APLOG_ERR, 0, ctx->r, APLOGNO(02429)
-                      "Response header name '%s' contains invalid "
-                      "characters, aborting request",
-                      name);
-        return 0;
-    }
-
-    for (pos = *val; *pos; pos = end) {
-        end = ap_scan_http_field_content(pos);
-        if (*end) {
-            if (end[0] != CR || end[1] != LF || (end[2] != ' ' &&
-                                                 end[2] != '\t')) {
-                ap_log_rerror(APLOG_MARK, APLOG_ERR, 0, ctx->r, APLOGNO(02430)
-                              "Response header '%s' value of '%s' contains "
-                              "invalid characters, aborting request",
-                              name, pos);
-                return 0;
-            }
-            if (!dst) {
-                *val = dst = apr_palloc(ctx->r->pool, strlen(*val) + 1);
-            }
-        }
-        if (dst) {
-            memcpy(dst, pos, end - pos);
-            dst += end - pos;
-            if (*end) {
-                /* skip folding and replace with a single space */
-                end += 3 + strspn(end + 3, "\t ");
-                *dst++ = ' ';
-            }
-        }
-    }
-    if (dst) {
-        *dst = '\0';
-    }
-    return 1;
 }
 
 static int check_headers_table(apr_table_t *t, struct check_header_ctx *ctx)
@@ -812,7 +811,7 @@ static int check_headers_table(apr_table_t *t, struct check_header_ctx *ctx)
  * Check headers for HTTP conformance
  * @return 1 if ok, 0 if bad
  */
-static APR_INLINE int check_headers(request_rec *r)
+AP_CORE_DECLARE(int) ap_check_response_headers(request_rec *r)
 {
     struct check_header_ctx ctx;
     core_server_config *conf =
@@ -832,6 +831,9 @@ static APR_INLINE int check_headers(request_rec *r)
 
     ctx.r = r;
     ctx.strict = (conf->http_conformance != AP_HTTP_CONFORMANCE_UNSAFE);
+    ctx.max_field_size = conf->limit_resp_fieldsize > 0
+                         ? (apr_size_t)conf->limit_resp_fieldsize
+                         : AP_HDR_NO_LIMIT;
     return check_headers_table(r->headers_out, &ctx) &&
            check_headers_table(r->err_headers_out, &ctx);
 }
@@ -1252,7 +1254,7 @@ AP_CORE_DECLARE_NONSTD(apr_status_t) ap_http_header_filter(ap_filter_t *f,
                           "ap_http_header_filter prep response status %d",
                           r->status);
             merge_response_headers(r);
-            if (!check_headers(r)) {
+            if (!ap_check_response_headers(r)) {
                 /* We may come back here from ap_die() below,
                  * so clear anything from this response.
                  */

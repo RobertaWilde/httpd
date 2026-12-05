@@ -198,6 +198,10 @@ extern "C" {
 #ifndef DEFAULT_LIMIT_REQUEST_FIELDSIZE
 #define DEFAULT_LIMIT_REQUEST_FIELDSIZE 8190
 #endif
+/** default limit on bytes in any one response header field; 0 = unlimited */
+#ifndef DEFAULT_LIMIT_RESPONSE_FIELDSIZE
+#define DEFAULT_LIMIT_RESPONSE_FIELDSIZE 8190
+#endif
 /** default limit on number of request header fields */
 #ifndef DEFAULT_LIMIT_REQUEST_FIELDS
 #define DEFAULT_LIMIT_REQUEST_FIELDS 100

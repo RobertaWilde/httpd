@@ -2319,6 +2319,17 @@ AP_DECLARE(void) ap_send_interim_response(request_rec *r, int send_headers)
     bb = apr_brigade_create(r->pool, r->connection->bucket_alloc);
     if (send_headers) {
         ap_set_std_response_headers(r);
+        /* The final response is validated in the HTTP header filter, but
+         * interim (1xx) responses bypass that filter, so apply the same
+         * name/value/legality decision before their headers are written.
+         */
+        if (!ap_check_response_headers(r)) {
+            apr_table_clear(r->headers_out);
+            apr_brigade_destroy(bb);
+            r->status = HTTP_INTERNAL_SERVER_ERROR;
+            ap_die(HTTP_INTERNAL_SERVER_ERROR, r);
+            return;
+        }
     }
     if (r->status_line && strlen(r->status_line) > 4) {
         reason = r->status_line + 4;

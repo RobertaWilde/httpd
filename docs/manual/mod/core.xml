@@ -3128,6 +3128,34 @@ LimitRequestFieldSize 4094
 </directivesynopsis>
 
 <directivesynopsis>
+<name>LimitResponseFieldSize</name>
+<description>Limits the size of an HTTP response header field value
+sent to the client</description>
+<syntax>LimitResponseFieldSize <var>bytes</var></syntax>
+<default>LimitResponseFieldSize 8190</default>
+<contextlist><context>server config</context><context>virtual host</context></contextlist>
+<compatibility>Available in version 2.5.1 and later.</compatibility>
+
+<usage>
+    <p>This directive specifies the maximum number of <var>bytes</var>
+    allowed in the value of a single HTTP response header field. A
+    response header field whose value exceeds the limit is rejected,
+    the request is aborted with a <code>500</code> status, and the
+    event is recorded in the error log. Setting the value to <code>0</code>
+    disables the limit. The check is part of the response header
+    validation performed before any response header is written to the
+    client.</p>
+
+    <p>Response header field values are always checked for characters
+    outside the permitted field-content set; in particular, a bare
+    carriage return or line feed is rejected to prevent HTTP response
+    splitting, while an obs-fold (a CRLF followed by whitespace) is
+    unfolded to a single space. This directive adds the independent
+    size bound on top of those character checks.</p>
+</usage>
+</directivesynopsis>
+
+<directivesynopsis>
 <name>LimitRequestLine</name>
 <description>Limit the size of the HTTP request line that will be accepted
 from the client</description>
